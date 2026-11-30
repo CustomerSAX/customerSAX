@@ -108,6 +108,56 @@ it("fetches every catalog page rather than stopping at Hub's default page size",
     after: "algolia"
   });
 });
+it("serves Adyen triggers and an empty Stripe trigger list alongside their actions", async () => {
+  mocks.fetch.mockImplementation(async (input: string | URL | Request) =>
+    String(input).endsWith("/graphql")
+      ? page([node("adyen"), node("stripe")])
+      : Response.json({
+          connectors: [
+            {
+              id: "adyen",
+              triggers: ["payment_authorized", "payment_refused", "refund_failed"]
+            },
+            { id: "stripe" }
+          ]
+        })
+  );
+  const response = await GET(request());
+  expect(response.status).toBe(200);
+  expect((await response.json()).connectors).toEqual([
+    expect.objectContaining({
+      id: "adyen",
+      actions: [{ id: "search", name: "Search records", readOnly: true }],
+      triggers: ["payment_authorized", "payment_refused", "refund_failed"]
+    }),
+    expect.objectContaining({
+      id: "stripe",
+      actions: [{ id: "search", name: "Search records", readOnly: true }],
+      triggers: []
+    })
+  ]);
+  expect(mocks.fetch).toHaveBeenCalledWith(
+    "https://hub.example.test/v1/connectors",
+    expect.objectContaining({
+      headers: {
+        authorization: "Bearer synthetic-hub-api-key",
+        "content-type": "application/json"
+      },
+      redirect: "error",
+      cache: "no-store"
+    })
+  );
+});
+it("keeps the action catalog available when an older Hub has no trigger endpoint", async () => {
+  mocks.fetch.mockImplementation(async (input: string | URL | Request) =>
+    String(input).endsWith("/graphql")
+      ? page([node("algolia")])
+      : new Response(null, { status: 404 })
+  );
+  expect(await connectionHubCatalog.list()).toEqual([
+    expect.objectContaining({ id: "algolia", triggers: null })
+  ]);
+});
 it.each([
   null,
   { user: null },

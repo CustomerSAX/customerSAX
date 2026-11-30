@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Input } from "@csa/ui";
+import { Badge, Button, Input } from "@csa/ui";
 import { X } from "lucide-react";
 import type { HubCatalogConnector } from "@/lib/connection-hub-catalog";
 import styles from "@/features/csa-assistant/components/assistant-integrations.module.css";
@@ -30,6 +30,14 @@ function credentialLabel(type: string) {
   );
 }
 
+function triggerLabel(trigger: string) {
+  return trigger
+    .split(/[_.-]+/)
+    .filter(Boolean)
+    .map((word) => word[0]?.toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
 export function ConnectConnectorDialog({
   target,
   onClose,
@@ -51,6 +59,7 @@ export function ConnectConnectorDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const triggers = target.triggers ?? [];
   const queryClient = useQueryClient();
   const router = useRouter();
 
@@ -228,6 +237,32 @@ export function ConnectConnectorDialog({
                 ))}
               </div>
             </fieldset>
+            {triggers.length > 0 && (
+              <section className="mt-2 space-y-2" aria-labelledby="connector-triggers">
+                <h3
+                  id="connector-triggers"
+                  className="text-sm font-semibold text-m-text"
+                >
+                  Available triggers
+                </h3>
+                <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto rounded-lg border border-m-border p-3">
+                  {triggers.map((trigger) => (
+                    <Badge
+                      key={trigger}
+                      variant="info"
+                      appearance="outline"
+                      size="sm"
+                    >
+                      {triggerLabel(trigger)}
+                    </Badge>
+                  ))}
+                </div>
+                <p className={styles.muted}>
+                  Triggers become usable after the provider webhook is configured. They
+                  are not action permissions and do not need to be selected here.
+                </p>
+              </section>
+            )}
             <p className={styles.muted}>
               Connection Hub validates and encrypts the credential. It is never returned
               to this screen. An approved connector release is required before actions can

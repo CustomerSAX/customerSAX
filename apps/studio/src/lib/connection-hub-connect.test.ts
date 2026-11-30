@@ -203,6 +203,22 @@ it("rejects preview catalog entries before making a Hub management request", asy
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
 
+it.each(["commercetools", "shopify", "bigcommerce", "sap-commerce-cloud", "new-commerce"])(
+  "routes %s setup to the superadmin project workflow",
+  async (connectorId) => {
+    mocks.catalog.mockResolvedValue([
+      { ...connector, id: connectorId, category: "commerce-platform" }
+    ]);
+    const response = await connect(
+      { ...scope, account: "store", credential: "secret", resource: "", actions: ["get_tickets"] },
+      connectorId
+    );
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("contact your superadmin");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  }
+);
+
 it.each(["algolia", "zendesk"])(
   "keeps the real %s connector off the generic management route",
   async (connectorId) => {

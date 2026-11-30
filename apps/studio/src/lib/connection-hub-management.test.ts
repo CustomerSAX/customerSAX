@@ -149,6 +149,20 @@ it.each([
   expect((await remove()).status).toBeGreaterThanOrEqual(400);
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
+it.each(["admin", "superadmin"])(
+  "blocks commerce connector removal in Connection Hub for %s",
+  async (role) => {
+    mocks.user.mockResolvedValue({
+      role,
+      activeClientId: scope.clientId,
+      activeProjectKey: scope.projectKey
+    });
+    const response = await remove("commercetools");
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("contact your superadmin");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  }
+);
 it("rejects stale scopes, cross-origin requests and client-supplied binding targets", async () => {
   expect((await remove("zendesk", { ...scope, projectKey: "other" })).status).toBe(409);
   expect((await remove("zendesk", { ...scope, clientId: "other" })).status).toBe(409);

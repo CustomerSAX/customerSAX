@@ -2,6 +2,7 @@ import "server-only";
 import { getCurrentUser } from "./get-current-user";
 import { connectionHubTransport, type HubConfig } from "./connection-hub-transport";
 import { connectionHubCatalog } from "./connection-hub-catalog";
+import { COMMERCE_SETUP_MESSAGE, isCommerceConnector } from "./connection-hub-commerce";
 
 export class HubManagementError extends Error {
   constructor(
@@ -81,6 +82,8 @@ async function remove(connectorId: string, input: unknown) {
   if (!user) throw new HubManagementError(401, "Sign in to manage connectors.");
   if (!["admin", "superadmin"].includes(user.role))
     throw new HubManagementError(403, "An administrator must remove connectors.");
+  if (isCommerceConnector(connectorId))
+    throw new HubManagementError(403, COMMERCE_SETUP_MESSAGE);
   const config = connectionHubTransport.getConfig();
   if (!config || !user.activeProjectKey || user.activeClientId !== config.clientId)
     throw new HubManagementError(
@@ -142,6 +145,8 @@ async function connect(connectorId: string, input: unknown) {
   if (!user) throw new HubManagementError(401, "Sign in to manage connectors.");
   if (!["admin", "superadmin"].includes(user.role))
     throw new HubManagementError(403, "An administrator must connect services.");
+  if (isCommerceConnector(connectorId))
+    throw new HubManagementError(403, COMMERCE_SETUP_MESSAGE);
   const config = connectionHubTransport.getConfig();
   if (!config || !user.activeProjectKey || user.activeClientId !== config.clientId)
     throw new HubManagementError(
@@ -196,6 +201,8 @@ async function connect(connectorId: string, input: unknown) {
   );
   if (!connector)
     throw new HubManagementError(404, "This connector is no longer in the catalog.");
+  if (isCommerceConnector(connector.id, connector.category))
+    throw new HubManagementError(403, COMMERCE_SETUP_MESSAGE);
   if (connector.availability === "preview")
     throw new HubManagementError(
       409,

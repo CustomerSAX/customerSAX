@@ -10,6 +10,10 @@ import {
   getProviderLogo
 } from "@/features/onboarding/components/ProviderLogo";
 import type { HubCatalogConnector } from "@/lib/connection-hub-catalog";
+import {
+  COMMERCE_SETUP_MESSAGE,
+  isCommerceConnector
+} from "@/lib/connection-hub-commerce";
 import { ZendeskPluginDialog } from "@/features/csa-assistant/components/ZendeskPluginDialog";
 import { RemoveConnectorDialog, type RemovalTarget } from "./RemoveConnectorDialog";
 import { ConnectConnectorDialog, type ConnectionTarget } from "./ConnectConnectorDialog";
@@ -25,6 +29,7 @@ export function ConnectionHubCatalogView() {
   const [search, setSearch] = useState("");
   const [filtersCollapsed, setFiltersCollapsed] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [triggersOnly, setTriggersOnly] = useState(false);
   const [algoliaOpen, setAlgoliaOpen] = useState(false);
   const [zendeskOpen, setZendeskOpen] = useState(false);
   const [removal, setRemoval] = useState<RemovalTarget | null>(null);
@@ -112,14 +117,23 @@ export function ConnectionHubCatalogView() {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const selectedCategorySet = new Set(selectedCategories);
   const term = search.trim().toLowerCase();
-  const visible = all.filter(
-    (item) =>
+  const visible = all.filter((item) => {
+    const triggers = item.triggers ?? [];
+    const searchable = [
+      item.name,
+      item.description,
+      item.category,
+      ...item.actions.map((action) => action.name),
+      ...triggers,
+      ...triggers.map(triggerLabel)
+    ];
+    return (
+      (!triggersOnly || triggers.length > 0) &&
       (selectedCategorySet.size === 0 ||
         selectedCategorySet.has(categoryLabel(item.category))) &&
-      `${item.name} ${item.description} ${item.category} ${item.actions.map((action) => action.name).join(" ")}`
-        .toLowerCase()
-        .includes(term)
-  );
+      searchable.join(" ").toLowerCase().includes(term)
+    );
+  });
 
   function toggleCategory(category: string) {
     setSelectedCategories((current) =>
@@ -135,7 +149,7 @@ export function ConnectionHubCatalogView() {
         <div>
           <h2 className="text-lg font-bold text-m-text">Connection Hub</h2>
           <p className="mt-1 text-sm text-m-text-muted">
-            Connectors and enabled actions for{" "}
+            Connectors, actions and event triggers for{" "}
             {user?.activeProjectKey || "the selected project"}.
           </p>
         </div>
@@ -177,8 +191,8 @@ export function ConnectionHubCatalogView() {
       ) : (
         <>
           <p className="text-xs text-m-text-muted">
-            Remove any enabled connector from this project using its card. Enabled badges
-            show configured actions. Verify credential health separately.
+            Enabled badges show configured actions. The View triggers section lists
+            webhook events supported by the Hub.
           </p>
           {notice?.clientId === user?.activeClientId &&
             notice?.projectKey === user?.activeProjectKey && (
@@ -203,7 +217,7 @@ export function ConnectionHubCatalogView() {
               <button
                 type="button"
                 aria-expanded={!filtersCollapsed}
-                aria-controls="connector-category-filters"
+                aria-controls="connector-filters"
                 aria-label={
                   filtersCollapsed
                     ? "Expand connector filters"
@@ -226,7 +240,7 @@ export function ConnectionHubCatalogView() {
                 )}
               </button>
               {!filtersCollapsed && (
-                <div id="connector-category-filters" className="space-y-2 p-4">
+                <div id="connector-filters" className="space-y-2 p-4">
                   <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-m-text-muted">
                     Category
                   </p>
@@ -259,6 +273,15 @@ export function ConnectionHubCatalogView() {
                       </span>
                     </label>
                   ))}
+                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border-t border-m-border px-2 py-2 text-sm text-m-text hover:bg-m-surface-subtle">
+                    <input
+                      type="checkbox"
+                      checked={triggersOnly}
+                      onChange={(event) => setTriggersOnly(event.target.checked)}
+                      className="h-4 w-4 rounded border-m-border accent-m-primary"
+                    />
+                    <span>Has event triggers</span>
+                  </label>
                 </div>
               )}
             </aside>
@@ -269,7 +292,7 @@ export function ConnectionHubCatalogView() {
                     aria-label="Search Connection Hub connectors"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search connectors or actions…"
+                    placeholder="Search connectors, actions or triggers…"
                   />
                 </div>
                 <p className="text-sm text-m-text-muted">
@@ -287,6 +310,7 @@ export function ConnectionHubCatalogView() {
                     onClick={() => {
                       setSearch("");
                       setSelectedCategories([]);
+                      setTriggersOnly(false);
                     }}
                   >
                     Clear filters
@@ -296,8 +320,10 @@ export function ConnectionHubCatalogView() {
                 <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
                   {visible.map((item) => {
                     const isPreview = item.availability === "preview";
-                    const previewConnectionState = isPreview
-                      ? previewConnection(item, previewConnections)
+                    const commerceManaged = isCommerceConnector(item.id, item.category);
+                    const triggers = item.triggers ?? [];
+                    const previewConnectionState = isPreview && !commerceManaged
+                      ? previewConnections[item.id]
                       : null;
                     const previewActions = previewConnectionState?.actions ?? [];
                     const previewEnabled = new Set(previewActions);
@@ -316,6 +342,9 @@ export function ConnectionHubCatalogView() {
                         .map((binding) => binding.operation)
                     );
                     const known = projectStatus.isSuccess && !projectStatus.isError;
+                    const showConnectorControls =
+                      !commerceManaged &&
+                      (isPreview || item.id === "algolia" || item.id === "zendesk" || known);
                     const label = isActivePreview
                       ? "Active"
                       : isPreview
@@ -350,26 +379,28 @@ export function ConnectionHubCatalogView() {
                               {categoryLabel(item.category)}
                             </p>
                           </div>
-                          <Badge
-                            variant={
-                              isActivePreview
-                                ? "success"
-                                : isPreview
-                                  ? "neutral"
-                                  : known && selected
-                                    ? "success"
-                                    : projectStatus.isError ||
-                                        (known && bindings.length > 0)
-                                      ? "warning"
-                                      : "neutral"
-                            }
-                            dot
-                            size="sm"
-                          >
-                            {label}
-                          </Badge>
+                          {(!commerceManaged || isPreview) && (
+                            <Badge
+                              variant={
+                                isActivePreview
+                                  ? "success"
+                                  : isPreview
+                                    ? "neutral"
+                                    : known && selected
+                                      ? "success"
+                                      : projectStatus.isError ||
+                                          (known && bindings.length > 0)
+                                        ? "warning"
+                                        : "neutral"
+                              }
+                              dot
+                              size="sm"
+                            >
+                              {label}
+                            </Badge>
+                          )}
                         </div>
-                        {known && !isPreview ? (
+                        {known && !isPreview && !commerceManaged ? (
                           <p className="text-xs text-m-text-muted">
                             {enabled.size} of {item.actions.length} actions enabled for
                             this project
@@ -380,14 +411,21 @@ export function ConnectionHubCatalogView() {
                           <Badge variant="neutral" size="sm">
                             {item.actions.length} actions
                           </Badge>
+                          {triggers.length > 0 && (
+                            <Badge variant="info" size="sm">
+                              {triggers.length} {triggers.length === 1 ? "trigger" : "triggers"}
+                            </Badge>
+                          )}
                           <Badge variant="neutral" size="sm">
                             {authenticationLabel(item.authenticationType)}
                           </Badge>
                         </div>
-                        {(isPreview ||
-                          item.id === "algolia" ||
-                          item.id === "zendesk" ||
-                          known) && (
+                        {commerceManaged && (
+                          <p className="rounded-lg border border-m-border bg-m-surface-subtle px-3 py-2 text-sm text-m-text-muted">
+                            {COMMERCE_SETUP_MESSAGE}
+                          </p>
+                        )}
+                        {showConnectorControls && (
                           <div className="flex flex-wrap items-center gap-3">
                             {isPreview && (
                               <Button variant="outline" onClick={() => setPreview(item)}>
@@ -475,30 +513,57 @@ export function ConnectionHubCatalogView() {
                                 <span className="min-w-0 break-words">{action.name}</span>
                                 <span className="flex shrink-0 flex-wrap justify-end gap-2 text-xs text-m-text-muted">
                                   {action.readOnly && <span>Read only</span>}
-                                  <Badge
-                                    variant={
-                                      (isActivePreview &&
-                                        previewEnabled.has(action.id)) ||
-                                      (!isPreview && known && enabled.has(action.id))
-                                        ? "success"
-                                        : "neutral"
-                                    }
-                                    size="sm"
-                                  >
-                                    {isActivePreview && previewEnabled.has(action.id)
-                                      ? "Active"
-                                      : isPreview
-                                        ? "Preview"
-                                        : !known
-                                          ? "Unknown"
-                                          : enabled.has(action.id)
-                                            ? "Enabled"
-                                            : "Not enabled"}
-                                  </Badge>
+                                  {!commerceManaged && (
+                                    <Badge
+                                      variant={
+                                        (isActivePreview &&
+                                          previewEnabled.has(action.id)) ||
+                                        (!isPreview && known && enabled.has(action.id))
+                                          ? "success"
+                                          : "neutral"
+                                      }
+                                      size="sm"
+                                    >
+                                      {isActivePreview && previewEnabled.has(action.id)
+                                        ? "Active"
+                                        : isPreview
+                                          ? "Preview"
+                                          : !known
+                                            ? "Unknown"
+                                            : enabled.has(action.id)
+                                              ? "Enabled"
+                                              : "Not enabled"}
+                                    </Badge>
+                                  )}
                                 </span>
                               </li>
                             ))}
                           </ul>
+                        </details>
+                        <details className="border-t border-m-border pt-3">
+                          <summary className="cursor-pointer text-sm font-medium text-m-primary">
+                            View triggers
+                          </summary>
+                          {triggers.length > 0 ? (
+                            <>
+                              <p className="mt-2 text-xs text-m-text-muted">
+                                These events require a configured provider webhook.
+                              </p>
+                              <ul className="mt-3 max-h-64 space-y-2 overflow-y-auto text-sm text-m-text">
+                                {triggers.map((trigger) => (
+                                  <li key={trigger} className="break-words">
+                                    {triggerLabel(trigger)}
+                                  </li>
+                                ))}
+                              </ul>
+                            </>
+                          ) : (
+                            <p className="mt-2 text-sm text-m-text-muted">
+                              {item.triggers == null
+                                ? "Trigger information is unavailable. Refresh to try again."
+                                : "Connection Hub lists no event triggers for this connector."}
+                            </p>
+                          )}
                         </details>
                       </Card>
                     );
@@ -567,10 +632,10 @@ export function ConnectionHubCatalogView() {
           key={preview.id}
           connector={preview}
           projectKey={user?.activeProjectKey || "selected project"}
-          connection={previewConnection(preview, previewConnections)}
+          connection={previewConnections[preview.id] ?? null}
           onClose={() => setPreview(null)}
           onSave={(updatedConnection) => {
-            const wasConnected = previewConnection(preview, previewConnections) !== null;
+            const wasConnected = Boolean(previewConnections[preview.id]);
             setPreviewConnections((current) => ({
               ...current,
               [preview.id]: updatedConnection
@@ -625,20 +690,12 @@ function authenticationLabel(type: string) {
   );
 }
 
-function previewConnection(
-  connector: HubCatalogConnector,
-  connections: Record<string, PreviewConnection | null>
-) {
-  if (connector.availability !== "preview") return null;
-  if (Object.prototype.hasOwnProperty.call(connections, connector.id))
-    return connections[connector.id] ?? null;
-  return connector.id === "commercetools"
-    ? {
-        account: "demo-commerce-project",
-        resource: "europe-west1.gcp",
-        actions: connector.actions.map((action) => action.id)
-      }
-    : null;
+function triggerLabel(trigger: string) {
+  return trigger
+    .split(/[_.-]+/)
+    .filter(Boolean)
+    .map((word) => word[0]?.toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
 }
 
 function connectors(value: unknown): value is HubCatalogConnector[] {
@@ -653,6 +710,9 @@ function connectors(value: unknown): value is HubCatalogConnector[] {
         typeof item.category === "string" &&
         typeof item.authenticationType === "string" &&
         ["available", "preview"].includes(String(item.availability)) &&
+        (item.triggers == null ||
+          (Array.isArray(item.triggers) &&
+            item.triggers.every((trigger: unknown) => typeof trigger === "string"))) &&
         Array.isArray(item.actions) &&
         item.actions.every(
           (action: unknown) =>

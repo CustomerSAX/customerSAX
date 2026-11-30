@@ -92,11 +92,49 @@ function connector(value: unknown): HubCatalogConnector {
     category: value.category,
     authenticationType: value.authentication.type,
     availability: "available",
+    triggers: null,
     actions
   };
 }
 
-const previewConnectors: HubCatalogConnector[] = [
+async function triggerCatalog({
+  origin,
+  headers,
+  signal
+}: {
+  origin: string;
+  headers: Record<string, string>;
+  signal: AbortSignal;
+}) {
+  const result = new Map<string, string[]>();
+  try {
+    const response = await fetch(`${origin}/v1/connectors`, {
+      headers,
+      redirect: "error",
+      cache: "no-store",
+      signal
+    });
+    if (!response.ok) return result;
+    const payload: unknown = await response.json();
+    if (!record(payload) || !Array.isArray(payload.connectors)) return result;
+    for (const item of payload.connectors) {
+      if (!record(item) || typeof item.id !== "string") continue;
+      const { triggers = [] } = item;
+      if (Array.isArray(triggers) && triggers.every(isTriggerId)) {
+        result.set(item.id, [...new Set(triggers)]);
+      }
+    }
+  } catch {
+    // Keep the action catalog usable when Hub trigger metadata is unavailable.
+  }
+  return result;
+}
+
+function isTriggerId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+const previewConnectors: Omit<HubCatalogConnector, "triggers">[] = [
   {
     id: "commercetools",
     name: "commercetools",
@@ -383,7 +421,12 @@ const previewConnectors: HubCatalogConnector[] = [
 function withPreviewCatalog(connectors: HubCatalogConnector[], previewCatalog: boolean) {
   if (!previewCatalog) return connectors;
   const liveIds = new Set(connectors.map((item) => item.id));
-  return [...connectors, ...previewConnectors.filter((item) => !liveIds.has(item.id))];
+  return [
+    ...connectors,
+    ...previewConnectors
+      .filter((item) => !liveIds.has(item.id))
+      .map((item) => ({ ...item, triggers: [] }))
+  ];
 }
 
 async function list(): Promise<HubCatalogConnector[]> {
@@ -440,8 +483,20 @@ async function list(): Promise<HubCatalogConnector[]> {
         ids.add(item.id);
         connectors.push(item);
       }
-      if (!page.pageInfo.hasNextPage)
-        return withPreviewCatalog(connectors, config.previewCatalog);
+      if (!page.pageInfo.hasNextPage) {
+        const byConnector = await triggerCatalog({
+          origin: config.origin,
+          headers,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(3000)])
+        });
+        return withPreviewCatalog(
+          connectors.map((item) => ({
+            ...item,
+            triggers: byConnector.get(item.id) ?? null
+          })),
+          config.previewCatalog
+        );
+      }
       const cursor = page.pageInfo.endCursor;
       if (
         !page.nodes.length ||
@@ -476,5 +531,6 @@ export type HubCatalogConnector = {
   category: string;
   authenticationType: string;
   availability: "available" | "preview";
+  triggers: string[] | null;
   actions: { id: string; name: string; readOnly: boolean }[];
 };
